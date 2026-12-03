@@ -1,10 +1,3 @@
-// Dive More ERP — Supabase client (Phase 50)
-//
-// Created lazily and only when both env vars are set, so the app still
-// runs in demo/API mode (and in non-browser tests) without Supabase:
-//   VITE_SUPABASE_URL       — Project URL (Supabase Dashboard > Settings > API)
-//   VITE_SUPABASE_ANON_KEY  — anon public key (same page; safe for browsers,
-//                             Row Level Security is what protects the data)
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 

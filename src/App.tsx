@@ -38,7 +38,6 @@ export default function App() {
   const [view, setView] = useState<View>(
     params.get('mode') === 'reset' || params.get('mode') === 'recovery' ? 'reset' : 'login',
   );
-  // True when the user arrived from a Supabase recovery email link.
   const [recoverySession, setRecoverySession] = useState(params.get('mode') === 'recovery');
   const [email, setEmail] = useState(params.get('email') ?? '');
   const [password, setPassword] = useState('');
@@ -50,7 +49,6 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
 
-  // Change-password state (workspace, all roles)
   const [currentPassword, setCurrentPassword] = useState('');
   const [changeNewPassword, setChangeNewPassword] = useState('');
   const [changeConfirmPassword, setChangeConfirmPassword] = useState('');
@@ -58,7 +56,6 @@ export default function App() {
   const [changeNotice, setChangeNotice] = useState<string | null>(null);
   const [changeBusy, setChangeBusy] = useState(false);
 
-  // Forgot-password state
   const [demoCode, setDemoCode] = useState<string | null>(null);
   const [code, setCode] = useState(params.get('token') ?? '');
   const [newPassword, setNewPassword] = useState('');
@@ -68,9 +65,7 @@ export default function App() {
     try {
       const saved = localStorage.getItem('divemore.rememberedEmail');
       if (saved && !params.get('email')) setEmail(saved);
-    } catch { /* ignore */ }
-    // Supabase mode: restore an existing session on refresh, and catch
-    // the recovery-link landing so the new-password form is shown.
+    } catch {  }
     let cancelled = false;
     void restoreSession().then((session) => {
       if (!cancelled && session) { setUser(session); setView('workspace'); }
@@ -93,7 +88,7 @@ export default function App() {
       try {
         if (remember) localStorage.setItem('divemore.rememberedEmail', normalizeEmail(email));
         else localStorage.removeItem('divemore.rememberedEmail');
-      } catch { /* ignore */ }
+      } catch {  }
       setUser(session);
       setView('workspace');
     } catch (e) { fail(e); } finally { setBusy(false); }
@@ -108,7 +103,6 @@ export default function App() {
       const { demoCode: generated } = await requestPasswordReset(email);
       setDemoCode(generated);
       if (isSupabaseMode()) {
-        // Supabase emails a recovery link — no code to type here.
         setNotice('إذا كان الحساب موجودًا، سيصلك رابط الاستعادة بالبريد. افتح الرابط لتعيين كلمة مرور جديدة. / If the account exists, a recovery link is on its way by email. Open it to set a new password.');
         setView('login');
         return;
@@ -167,8 +161,8 @@ export default function App() {
           repairs login and forgot password only (Phase 49).
         </p>
 
-        {/* Small Change Password section — shown for ALL roles, no role gate.
-            Collapsed by default so it stays a small section in the workspace. */}
+        {
+}
         <details className="change-password-small">
           <summary>🔑 تغيير كلمة المرور / Change password — <span className="muted">لكل الأدوار / all roles</span></summary>
           {changeNotice && <p className="notice" role="status">{changeNotice}</p>}

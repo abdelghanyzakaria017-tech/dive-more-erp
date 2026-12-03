@@ -1,26 +1,3 @@
-// Dive More ERP — authentication helpers (Phase 49 + Phase 50 Supabase)
-//
-// Three modes, decided by env vars at build time (first match wins):
-//
-// 1. Supabase mode (VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY set):
-//    real authentication through Supabase Auth. Login is
-//    signInWithPassword, forgot-password emails a recovery link, reset
-//    sets the new password on the recovery session, change-password
-//    re-authenticates then updates. The user's role/name come from the
-//    public.profiles row created by the schema trigger (see
-//    supabase/schema.sql + PHASE50_SUPABASE_AUTH.md).
-//
-// 2. API mode (VITE_API_URL set): login / forgot-password / reset-password
-//    are POSTed to the central API described in PHASE41 (bcrypt + JWT on
-//    the server). This file never invents a session in that mode — a
-//    non-2xx response is an error, full stop.
-//
-// 3. Demo mode (neither set): the documented role-preview login from
-//    README / PHASE20 / PHASE22. Role is inferred from the email text.
-//    A password that was set through the forgot-password flow below is
-//    stored locally (SHA-256 hash, never plain text) and is then the
-//    ONLY password accepted for that email. This is a local demo, not
-//    production authentication — see PHASE49_LOGIN_FORGOT_PASSWORD.md.
 
 import { getSupabase, isSupabaseConfigured } from './supabaseClient';
 
@@ -46,7 +23,6 @@ export const isApiMode = (): boolean => apiUrl().length > 0;
 
 export const isSupabaseMode = (): boolean => isSupabaseConfigured();
 
-// Map a Supabase Auth error onto the app's error keys (App.tsx errorText).
 function supabaseErrorKey(error: { message?: string; status?: number } | null): string {
   const msg = (error?.message ?? '').toLowerCase();
   if (msg.includes('invalid login credentials') || msg.includes('invalid email or password')) {
@@ -58,8 +34,6 @@ function supabaseErrorKey(error: { message?: string; status?: number } | null): 
   return 'server_unreachable';
 }
 
-// Build the SessionUser for a signed-in Supabase user: role/name from the
-// profiles table when present, documented email inference as fallback.
 async function sessionUserFromSupabase(userId: string, email: string): Promise<SessionUser> {
   const supabase = getSupabase();
   if (supabase) {
@@ -74,7 +48,7 @@ async function sessionUserFromSupabase(userId: string, email: string): Promise<S
         const name = (data.full_name as string | null)?.trim();
         return { email, role, displayName: name ? name : displayNameFor(email) };
       }
-    } catch { /* profile lookup is best-effort; inference below still works */ }
+    } catch {  }
   }
   return { email, role: inferRole(email), displayName: displayNameFor(email) };
 }
@@ -87,9 +61,6 @@ export function isValidEmail(raw: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(raw));
 }
 
-// Role inference, in the exact precedence documented in PHASE20/22.
-// Accounting-manager spellings must be checked before "accountant",
-// and "finance" before the sales default.
 export function inferRole(emailRaw: string): Role {
   const email = normalizeEmail(emailRaw);
   const local = email.split('@')[0] ?? '';
@@ -133,17 +104,16 @@ export async function getLocalPasswordHash(email: string): Promise<string | null
 
 export async function setLocalPassword(email: string, newPassword: string): Promise<void> {
   const hash = await sha256Hex(`${normalizeEmail(email)}::${newPassword}`);
-  try { localStorage.setItem(passwordKey(email), hash); } catch { /* storage unavailable: demo only */ }
+  try { localStorage.setItem(passwordKey(email), hash); } catch {  }
 }
 
 export async function checkLocalPassword(email: string, password: string): Promise<boolean> {
   const stored = await getLocalPasswordHash(email);
-  if (!stored) return true; // demo mode, no reset password set yet
+  if (!stored) return true;
   const hash = await sha256Hex(`${normalizeEmail(email)}::${password}`);
   return hash === stored;
 }
 
-// --- Forgot / reset password (demo storage) ---
 
 export interface ResetRecord {
   email: string;
@@ -169,7 +139,7 @@ export async function createResetRecord(email: string): Promise<{ code: string; 
     expiresAt: Date.now() + RESET_TTL_MS,
     attempts: 0,
   };
-  try { localStorage.setItem(resetKey, JSON.stringify(record)); } catch { /* demo only */ }
+  try { localStorage.setItem(resetKey, JSON.stringify(record)); } catch {  }
   return { code, record };
 }
 
@@ -181,7 +151,7 @@ export function loadResetRecord(): ResetRecord | null {
 }
 
 export function clearResetRecord(): void {
-  try { localStorage.removeItem(resetKey); } catch { /* ignore */ }
+  try { localStorage.removeItem(resetKey); } catch {  }
 }
 
 export async function verifyResetCode(email: string, code: string): Promise<'ok' | 'no_record' | 'expired' | 'too_many_attempts' | 'mismatch'> {
@@ -192,13 +162,12 @@ export async function verifyResetCode(email: string, code: string): Promise<'ok'
   const hash = await sha256Hex(`${record.email}::${code.trim()}`);
   if (hash !== record.codeHash) {
     record.attempts += 1;
-    try { localStorage.setItem(resetKey, JSON.stringify(record)); } catch { /* ignore */ }
+    try { localStorage.setItem(resetKey, JSON.stringify(record)); } catch {  }
     return 'mismatch';
   }
   return 'ok';
 }
 
-// --- API calls (API mode) ---
 
 async function postJson(path: string, body: unknown): Promise<Response> {
   return fetch(`${apiUrl()}${path}`, {
@@ -232,7 +201,7 @@ export async function login(emailRaw: string, password: string): Promise<Session
     const res = await postJson('/api/auth/login', { email, password });
     if (!res.ok) throw new Error(res.status === 401 ? 'wrong_credentials' : 'server_unreachable');
     const data = (await res.json()) as { user?: { email?: string; role?: Role; name?: string }; token?: string };
-    if (data.token) { try { sessionStorage.setItem('divemore.token', data.token); } catch { /* ignore */ } }
+    if (data.token) { try { sessionStorage.setItem('divemore.token', data.token); } catch {  } }
     return {
       email: data.user?.email ?? email,
       role: data.user?.role ?? inferRole(email),
@@ -242,21 +211,13 @@ export async function login(emailRaw: string, password: string): Promise<Session
 
   const ok = await checkLocalPassword(email, password);
   if (!ok) throw new Error('wrong_credentials');
-  // Remember the password used for this session (hash only) so Change
-  // Password can verify the current password even before any reset
-  // password has been set for this account.
   try {
     sessionStorage.setItem('divemore.sessionPasswordHash', await sha256Hex(`${email}::${password}`));
     sessionStorage.setItem('divemore.sessionEmail', email);
-  } catch { /* ignore */ }
+  } catch {  }
   return { email, role: inferRole(email), displayName: displayNameFor(email) };
 }
 
-// --- Change password (signed-in users, ALL roles) ---
-//
-// Available to every role — admin, owner, finance, accountant,
-// accounting_manager, operations and sales — with no role gate.
-// The current password must be proven before the new one is set.
 
 export async function changePassword(emailRaw: string, currentPassword: string, newPassword: string): Promise<void> {
   const email = normalizeEmail(emailRaw);
@@ -268,8 +229,6 @@ export async function changePassword(emailRaw: string, currentPassword: string, 
   if (isSupabaseMode()) {
     const supabase = getSupabase();
     if (!supabase) throw new Error('server_unreachable');
-    // Prove the current password first (Supabase has no direct
-    // "change with old password" call), then set the new one.
     let reauth;
     try {
       reauth = await supabase.auth.signInWithPassword({ email, password: currentPassword });
@@ -284,7 +243,7 @@ export async function changePassword(emailRaw: string, currentPassword: string, 
 
   if (isApiMode()) {
     let token: string | null = null;
-    try { token = sessionStorage.getItem('divemore.token'); } catch { /* ignore */ }
+    try { token = sessionStorage.getItem('divemore.token'); } catch {  }
     const res = await fetch(`${apiUrl()}/api/auth/change-password`, {
       method: 'POST',
       headers: {
@@ -297,8 +256,6 @@ export async function changePassword(emailRaw: string, currentPassword: string, 
     return;
   }
 
-  // Demo mode: verify against the reset password if one was set,
-  // otherwise against the password used to sign in to this session.
   const stored = await getLocalPasswordHash(email);
   const currentHash = await sha256Hex(`${email}::${currentPassword}`);
   if (stored) {
@@ -309,7 +266,7 @@ export async function changePassword(emailRaw: string, currentPassword: string, 
     try {
       sessionHash = sessionStorage.getItem('divemore.sessionPasswordHash');
       sessionEmail = sessionStorage.getItem('divemore.sessionEmail');
-    } catch { /* ignore */ }
+    } catch {  }
     if (sessionEmail !== email || !sessionHash || currentHash !== sessionHash) {
       throw new Error('wrong_credentials');
     }
@@ -318,22 +275,16 @@ export async function changePassword(emailRaw: string, currentPassword: string, 
   await setLocalPassword(email, newPassword);
   try {
     sessionStorage.setItem('divemore.sessionPasswordHash', await sha256Hex(`${email}::${newPassword}`));
-  } catch { /* ignore */ }
+  } catch {  }
   clearResetRecord();
 }
 
-// Always resolves in a privacy-preserving way in API mode: callers show a
-// generic "if the account exists" message either way. In demo mode it
-// returns the code so the flow can be completed end-to-end on this device.
 export async function requestPasswordReset(emailRaw: string): Promise<{ demoCode: string | null }> {
   const email = normalizeEmail(emailRaw);
   if (!isValidEmail(email)) throw new Error('invalid_email');
   if (isSupabaseMode()) {
     const supabase = getSupabase();
     if (!supabase) throw new Error('server_unreachable');
-    // Supabase emails a recovery link; clicking it returns to the app
-    // with a recovery session (App.tsx shows the new-password form).
-    // redirectTo must be allow-listed in Supabase Auth settings.
     const redirectTo = typeof window !== 'undefined'
       ? `${window.location.origin}/?mode=recovery`
       : undefined;
@@ -356,7 +307,6 @@ export async function resetPassword(emailRaw: string, code: string, newPassword:
   if (isSupabaseMode()) {
     const supabase = getSupabase();
     if (!supabase) throw new Error('server_unreachable');
-    // The recovery link already created a session; `code` is unused here.
     const { data: sessionData } = await supabase.auth.getSession();
     if (!sessionData.session) throw new Error('reset_failed');
     const { error } = await supabase.auth.updateUser({ password: newPassword });
@@ -377,7 +327,6 @@ export async function resetPassword(emailRaw: string, code: string, newPassword:
   clearResetRecord();
 }
 
-// --- Session helpers (all modes) ---
 
 export async function signOut(): Promise<void> {
   if (isSupabaseMode()) {
@@ -389,12 +338,9 @@ export async function signOut(): Promise<void> {
     sessionStorage.removeItem('divemore.token');
     sessionStorage.removeItem('divemore.sessionPasswordHash');
     sessionStorage.removeItem('divemore.sessionEmail');
-  } catch { /* ignore */ }
+  } catch {  }
 }
 
-// Restore an existing Supabase session on app load (page refresh keeps
-// the user signed in). Returns null in API/demo mode — those modes keep
-// the original "sign in each visit" behaviour.
 export async function restoreSession(): Promise<SessionUser | null> {
   if (!isSupabaseMode()) return null;
   const supabase = getSupabase();
@@ -409,8 +355,6 @@ export async function restoreSession(): Promise<SessionUser | null> {
   }
 }
 
-// Fires when the user lands back on the app from a Supabase recovery
-// email link. Returns an unsubscribe function. No-op outside Supabase mode.
 export function onPasswordRecovery(callback: () => void): () => void {
   if (!isSupabaseMode()) return () => undefined;
   const supabase = getSupabase();
